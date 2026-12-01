@@ -27,9 +27,6 @@ jobs:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-      ARCHIVE_PATH: ${{ runner.temp }}/TraceAI.xcarchive
-      EXPORT_PATH: ${{ runner.temp }}/export
-      KEY_PATH: ${{ runner.temp }}/AuthKey.p8
     steps:
       - name: Check secrets
         run: |
@@ -51,7 +48,7 @@ jobs:
         run: xcodegen generate
 
       - name: Write API key
-        run: printf '%s\n' "$ASC_KEY_P8" > "$KEY_PATH"
+        run: printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
 
       - name: Archive
         run: |
@@ -62,9 +59,9 @@ jobs:
           xcodebuild -project TraceAI.xcodeproj -scheme TraceAI \
             -configuration Release \
             -destination 'generic/platform=iOS' \
-            -archivePath "$ARCHIVE_PATH" \
+            -archivePath "$RUNNER_TEMP/TraceAI.xcarchive" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
@@ -78,14 +75,14 @@ jobs:
           cp scripts/ExportOptions.plist "$RUNNER_TEMP/ExportOptions.plist"
           plutil -insert teamID -string "$APPLE_TEAM_ID" "$RUNNER_TEMP/ExportOptions.plist"
           xcodebuild -exportArchive \
-            -archivePath "$ARCHIVE_PATH" \
+            -archivePath "$RUNNER_TEMP/TraceAI.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
-            -exportPath "$EXPORT_PATH" \
+            -exportPath "$RUNNER_TEMP/export" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
       - name: Remove API key
         if: always()
-        run: rm -f "$KEY_PATH"
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"

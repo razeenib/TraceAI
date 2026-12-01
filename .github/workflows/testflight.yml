@@ -1,0 +1,91 @@
+name: TestFlight
+
+# Run by hand: Actions → TestFlight → Run workflow.
+# Archives a signed Release build and uploads it to App Store Connect / TestFlight.
+# Signing is automatic (cloud-managed) through an App Store Connect API key, so no Mac
+# or exported certificates are needed. Required repository secrets:
+#   APPLE_TEAM_ID   – 10-character Team ID (developer.apple.com → Membership details)
+#   ASC_KEY_ID      – App Store Connect API key ID (Admin role)
+#   ASC_ISSUER_ID   – Issuer ID shown above the key list
+#   ASC_KEY_P8      – full contents of the downloaded AuthKey_XXXXXXXXXX.p8 file
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      ARCHIVE_PATH: ${{ runner.temp }}/TraceAI.xcarchive
+      EXPORT_PATH: ${{ runner.temp }}/export
+      KEY_PATH: ${{ runner.temp }}/AuthKey.p8
+    steps:
+      - name: Check secrets
+        run: |
+          missing=()
+          for name in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing repository secrets: ${missing[*]} (Settings → Secrets and variables → Actions)"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: which xcodegen || brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Write API key
+        run: printf '%s\n' "$ASC_KEY_P8" > "$KEY_PATH"
+
+      - name: Archive
+        run: |
+          set -o pipefail
+          BUILD_NUMBER=$(( ${{ github.run_number }} * 100 + ${{ github.run_attempt }} ))
+          echo "Build number: $BUILD_NUMBER"
+          xcodebuild -version
+          xcodebuild -project TraceAI.xcodeproj -scheme TraceAI \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            -quiet archive
+
+      - name: Export and upload to TestFlight
+        run: |
+          set -o pipefail
+          cp scripts/ExportOptions.plist "$RUNNER_TEMP/ExportOptions.plist"
+          plutil -insert teamID -string "$APPLE_TEAM_ID" "$RUNNER_TEMP/ExportOptions.plist"
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$EXPORT_PATH" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Remove API key
+        if: always()
+        run: rm -f "$KEY_PATH"

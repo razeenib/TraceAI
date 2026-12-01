@@ -1,9 +1,9 @@
 # TraceAI: Build Plan (iOS 17+, Swift 6, SwiftUI)
 
 ## Context
-New app in an empty folder (`C:\Users\razee\OneDrive\Documents\3DApp`) on a **Windows** PC. The PC reaches your brother's **Mac over Tailscale** (SSH + macOS Screen Sharing/VNC).
-- **Compile checks** run on GitHub Actions (macOS runner) or over SSH on that Mac.
-- **Device builds** are made on that Mac and reach your iPhone through TestFlight. The camera and Vision features cannot be tested in the Simulator.
+New app in an empty folder (`C:\Users\razee\OneDrive\Documents\3DApp`) on a **Windows** PC, with no Mac.
+- **Compile checks** run on GitHub Actions (macOS runner).
+- **Device builds** are archived and signed on GitHub Actions and reach your iPhone through TestFlight (Phase 8). The camera and Vision features cannot be tested in the Simulator.
 
 The work is split into small phases. Each phase runs in a fresh session, reads only **Contracts** and its own phase, and writes 1–2 files of no more than ~200 lines each.
 
@@ -141,7 +141,7 @@ Swift 6 rules:
   4. `xcodebuild -project TraceAI.xcodeproj -scheme TraceAI -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -quiet build`
 
   Triggers: push and workflow_dispatch.
-- Private repos are charged 10× for macOS minutes. If minutes run low, run the same 2 commands over SSH on the Mac instead.
+- Private repos are charged 10× for macOS minutes. A TestFlight run takes roughly 10–20 runner minutes, so keep an eye on the monthly allowance.
 - **You:** create the GitHub repo and approve the first push. Done when CI is green.
 
 ## Phase 1: PaywallManager.swift (~70 lines)
@@ -270,22 +270,17 @@ Create the request objects and one `CIContext` once, and reuse them every frame.
 - `triggerPaywall` → `Superwall.shared.register(placement:)`. Derive `isPro` from `subscriptionStatus`. Restore → `Superwall.shared.restorePurchases()`.
 - Set up products in App Store Connect and the Superwall dashboard.
 
-## Phase 8: Device builds via your brother's Mac (Tailscale)
-- **One-time setup on the Mac, via Screen Sharing:**
-  - Install Xcode and XcodeGen, and turn on Remote Login.
-  - Sign in to the Apple Developer account in Xcode. This needs the **paid** Apple Developer Program; use your own account so you own the app.
-  - Create an App Store Connect API key and `git clone` the repo.
-- **Build over SSH:**
-  ```
-  ssh <user>@<brother-mac-tailscale-ip>
-  cd TraceAI && git pull && xcodegen
-  ```
-  Then run `security unlock-keychain` (codesigning over SSH needs it) and `xcodebuild archive`.
-- **Install on your iPhone:**
-  - `xcodebuild -exportArchive` with an `ExportOptions.plist` (`method: app-store-connect`, `destination: upload`) and the API key → TestFlight → install it on the iPhone.
-  - Or archive and upload from Xcode's Organizer over Screen Sharing.
-- **Why TestFlight:** Xcode can't install straight onto your iPhone from there. Its wireless debugging finds devices on the local network, and the phone is on your network, not the Mac's.
-- Add `scripts/testflight.sh` to wrap the SSH steps when we get here.
+## Phase 8: Device builds via GitHub Actions → TestFlight
+No Mac needed. `.github/workflows/testflight.yml` (run by hand from the Actions tab) archives a signed Release build on a GitHub `macos-latest` runner and uploads it to TestFlight.
+- **Signing:** automatic, cloud-managed, through an App Store Connect API key (`-allowProvisioningUpdates` + `-authenticationKey*`). No certificates are exported or stored. `scripts/ExportOptions.plist` uses `method: app-store-connect`, `destination: upload`; the workflow inserts `teamID`.
+- **Build number:** `run_number * 100 + run_attempt`, so every upload is higher than the last. `MARKETING_VERSION` stays in `project.yml`.
+- **Bundle ID:** `com.razeenib.traceai`. **App icon:** `TraceAI/Assets.xcassets/AppIcon` (placeholder 1024 px, replace before App Store submission).
+- **One-time setup (web only):**
+  1. App Store Connect → Apps → **+** New App, bundle ID `com.razeenib.traceai` (register it under Certificates, Identifiers & Profiles first if it isn't listed). The upload fails until this app record exists.
+  2. App Store Connect → Users and Access → Integrations → App Store Connect API → generate a **Team key** with the **Admin** role (cloud signing needs it). Download the `.p8` once.
+  3. GitHub repo → Settings → Secrets and variables → Actions: `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (the whole `.p8` file text).
+- **Install on your iPhone:** after processing (about 10–30 min), the build shows in App Store Connect → TestFlight. Add yourself as an internal tester and install it from the TestFlight app. The first build needs the export-compliance answer, which `ITSAppUsesNonExemptEncryption: false` already gives.
+- **Housekeeping:** each run may create an Apple Development certificate on the throwaway runner. If you hit the certificate limit, revoke old ones under Certificates.
 
 ---
 
@@ -305,7 +300,7 @@ Create the request objects and one `CIContext` once, and reuse them every frame.
 ## Token-saving workflow
 - **One phase per fresh session** (new chat or `/clear`). Prompt: *"Implement Phase N from docs/PLAN.md. Read only the Contracts and Phase N sections; don't open other Swift files unless a compile error points there."*
 - After Phase 0 the stubs make every phase compile on its own, so Phases 1–6 (including 4B) can run in any order, or in parallel because each touches only its own files.
-- **Compile check:** `gh run view --log-failed`, or the `xcodebuild` output over SSH. Feed back only the error lines.
+- **Compile check:** `gh run view --log-failed`, or the TestFlight workflow's log. Feed back only the error lines.
 - Cheaper model for Phases 0, 1, 2 and 5; strongest for 3, 4, 4B and 6.
 - If a contract changes, edit `docs/PLAN.md` Contracts first.
 
